@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Trilha de Idiomas · TOEFL iBT</title>
   <link rel="stylesheet" href="css/style.css?v=10">
+  <!-- Para instalar no celular -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#11131b">
+  <link rel="icon" href="icone-192.png">
+  <link rel="apple-touch-icon" href="icone-180.png">
+  <meta name="apple-mobile-web-app-title" content="Trilha">
 </head>
 <body>
   <nav aria-label="Principal">
@@ -25,5 +31,11 @@
   <script src="js/core.js?v=10"></script>
   <script src="js/activities.js?v=10"></script>
   <script src="js/app.js?v=10"></script>
+  <script>
+    // Publicado na internet: guarda o app no aparelho para abrir sem conexão
+    if ("serviceWorker" in navigator && location.protocol !== "file:") {
+      navigator.serviceWorker.register("sw.js").catch(erro => console.warn(erro));
+    }
+  </script>
 </body>
 </html>
