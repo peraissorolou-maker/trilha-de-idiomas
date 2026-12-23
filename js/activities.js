@@ -304,7 +304,7 @@
   /* ── Fala: reconhecimento de voz quando existe; senão gravação + autoavaliação ── */
   function speakingScreen(box, list, ctx, isRepeat, kind) {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let i = 0; const scores = [];
+    let i = 0; const scores = [], said = [];
     const step = () => {
       cleanup();
       const target = list[i];
@@ -409,12 +409,13 @@
       });
       $('[data-act=next]').onclick = () => {
         if (score === null) { $('.after').innerHTML = '<p class="warn">Fale (ou escolha como se saiu) antes de avançar.</p>'; return; }
-        cleanup(); scores.push(score);
+        cleanup(); scores.push(score); said[i] = heard.trim();
         ctx.mark(kind, i, null, score >= SPEAK_OK);
         if (++i < list.length) return step();
         const pct = Math.round(scores.reduce((s, x) => s + x, 0) / scores.length);
-        $('[data-act=next]').hidden = true;
-        ctx.finish(pct); resultBar($('.after'), pct, ctx);
+        speakingSummary(box, list, said, scores, ctx, isRepeat, kind);
+        ctx.finish(pct); resultBar(box.querySelector('.after'), pct, ctx);
+        window.scrollTo(0, 0);
       };
     };
     step();
@@ -487,6 +488,34 @@
         ctx.finish(pct); resultBar(after.querySelector('.res'), pct, ctx);
       });
     };
+  }
+
+  /* Resultado final: todas as frases, o que foi entendido e onde ajustar */
+  function speakingSummary(box, list, said, scores, ctx, isRepeat, kind) {
+    const detail = (target, k) => {
+      if (isRepeat) {
+        if (!said[k]) return '<p class="hint">Sem transcrição: a nota é a da sua autoavaliação.</p>';
+        const m = Core.matchWords(target, said[k]);
+        const missed = m.words.filter(w => !w.ok).map(w => w.w);
+        return `<p>${m.words.map(w => `<span class="${w.ok ? 'w-ok' : 'w-bad'}">${esc(w.w)}</span>`).join(' ')}</p>
+          <p class="hint">Entendido: ${esc(said[k])}</p>${missed.length ? `<p class="warn">Faltou ou não foi entendido: ${esc(missed.join(', '))}</p>` : '<p class="okmsg">Todas as palavras reconhecidas.</p>'}`;
+      }
+      return `<textarea rows="3" data-said="${k}" lang="${esc(ctx.lang)}" aria-label="Sua resposta ${k + 1}" placeholder="O microfone não registrou texto. Se quiser correção, escreva aqui o que você disse.">${esc(said[k] || '')}</textarea>`;
+    };
+    box.innerHTML = `<h2>Todas as respostas</h2>
+      ${list.map((t, k) => `<fieldset class="question"><legend>${k + 1}. ${esc(t)}</legend><p class="hint">Nota: ${scores[k]}%</p>${detail(t, k)}</fieldset>`).join('')}
+      ${isRepeat ? '' : `<p class="hint">Corrija o texto se o microfone entendeu errado. Depois peça a correção de todas as respostas de uma vez.</p>
+        <button type="button" class="btn primary" data-fix>Ver meus erros</button><div data-ai></div>`}
+      <div class="after"></div>`;
+    box.querySelector('[data-fix]')?.addEventListener('click', e => {
+      const answers = list.map((q, k) => ({ q, said: box.querySelector(`[data-said="${k}"]`).value.trim() || '(não respondi)' }));
+      e.target.hidden = true;
+      const holder = box.querySelector('[data-ai]');
+      aiBox(holder, Core.speakingPrompt({ exam: ctx.exam, level: ctx.levelId, answers }), v => {
+        (v.failed || []).forEach(k => { if (list[k] !== undefined && scores[k] >= SPEAK_OK) ctx.mark(kind, k, null, false); });
+      });
+      holder.querySelector('[data-reply]').rows = 12;
+    });
   }
 
   window.Activities = { credit, reinforce, screens, speak, stopAudio, cleanup, esc, shuffle, quizHTML, quizGrade, timer };

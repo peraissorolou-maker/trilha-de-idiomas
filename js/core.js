@@ -331,11 +331,19 @@
       'Depois, em português, aponte os ajustes necessários: conteúdo, gramática, vocabulário e tom (por exemplo, impessoal demais, informal demais para o destinatário, expressão ou gíria que soaria mais natural, quando couber). Termine com uma versão revisada.',
       '', 'Lista:', ...checks.map((c, i) => `${i + 1}. ${c}`), '', `Tarefa: ${task}`, '', `Meu texto: ${typed}`].join('\n');
   }
+  function speakingPrompt({ exam, level, answers }) {
+    return [`Corrija minhas respostas orais como examinador do idioma do exame ${exam} (meu nível: ${level}). Os textos são transcrições de reconhecimento de voz: ignore pontuação e maiúsculas.`,
+      VERDICT_RULE,
+      'Marque CORRETA só se todas respondem à pergunta, fazem sentido e não têm erro grave.',
+      'Na segunda linha escreva "RESPOSTAS A AJUSTAR:" seguido dos números delas (ou "nenhum").',
+      'Depois, em português, para CADA resposta, na ordem: os erros (trecho errado → correção), o que ajustar no vocabulário e no tom, e uma versão melhorada.',
+      '', ...answers.map((a, i) => `${i + 1}. Pergunta: ${a.q}\n   Minha resposta: ${a.said}`)].join('\n');
+  }
   /* Lê a resposta colada. null se não houver um veredito claro (ex.: colou o próprio pedido). */
   function readVerdict(reply) {
     const v = String(reply).match(/^[\s>*#_-]*VEREDITO[\s*_]*:[\s*_]*(CORRETA|AJUSTAR)/im);
     if (!v) return null;
-    const f = String(reply).match(/ITENS N[ÃA]O CUMPRIDOS[\s*_]*:([^\n]*)/i);
+    const f = String(reply).match(/(?:ITENS N[ÃA]O CUMPRIDOS|RESPOSTAS A AJUSTAR)[\s*_]*:([^\n]*)/i);
     return { ok: v[1].toUpperCase() === 'CORRETA', failed: f ? (f[1].match(/\d+/g) || []).map(n => n - 1) : null };
   }
 
@@ -448,7 +456,7 @@
     return null;
   }
 
-  const api = { day, parse, addDays, diffDays, schedule, dueCards, TYPES, PASS, isDone, unitActivities, allActivities, levelIndex, buildPlan, streak, skillStats, trailProgress, forecast, placementLevel, bandFor, gradeSentence, sentencePrompt, writingPrompt, readVerdict, pickActivity, TEXT_KINDS, newTextPrompt, parseNewText, textUnit, withTexts, variant, record, openDiffs, dueDiffs, weakSkills, resolveDiff, writingChecks, HITS_TO_CLEAR, SESSION_MAX, matchWords, words, icsReminder, validatePack };
+  const api = { day, parse, addDays, diffDays, schedule, dueCards, TYPES, PASS, isDone, unitActivities, allActivities, levelIndex, buildPlan, streak, skillStats, trailProgress, forecast, placementLevel, bandFor, gradeSentence, sentencePrompt, writingPrompt, speakingPrompt, readVerdict, pickActivity, TEXT_KINDS, newTextPrompt, parseNewText, textUnit, withTexts, variant, record, openDiffs, dueDiffs, weakSkills, resolveDiff, writingChecks, HITS_TO_CLEAR, SESSION_MAX, matchWords, words, icsReminder, validatePack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);
