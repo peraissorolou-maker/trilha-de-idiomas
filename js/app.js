@@ -16,7 +16,10 @@
     catch (e) { toast('Não foi possível salvar (armazenamento cheio ou bloqueado).'); }
   }
   const packs = () => Object.assign({}, window.PACKS, db.packs);
-  const pack = () => packs()[db.active] || window.PACKS['en-toefl'];
+  const pack = () => {
+    const base = packs()[db.active] || window.PACKS['en-toefl'];
+    return Core.withTexts(base, db.langs[base.id]?.texts);
+  };
   const st = () => db.langs[pack().id];
   const diffs = () => st().diffs || (st().diffs = {});
   /* Registra acerto/erro; devolve true quando a dificuldade acaba de ser superada */
@@ -27,7 +30,7 @@
   }
   /* Dificuldades de hoje que ainda existem no pacote */
   const dueNow = () => Core.dueDiffs(diffs(), today())
-    .map(diff => Object.assign({ diff }, Core.resolveDiff(pack(), diff)))
+    .map(diff => Object.assign({ diff }, Core.variant(pack(), diff, today()) || Core.resolveDiff(pack(), diff)))
     .filter(x => x.unit || (delete diffs()[x.diff.key], false));
 
   function openReinforce(back) {
@@ -70,7 +73,7 @@
   /* ── Plano e registro ── */
   function plan(force) {
     const s = st();
-    if (force || !s.plan || s.plan.date !== today()) { s.plan = Core.buildPlan(pack(), s, today()); save(); }
+    if (force || !s.plan || s.plan.date !== today() || s.plan.v !== 2) { s.plan = Object.assign(Core.buildPlan(pack(), s, today()), { v: 2 }); save(); }
     return s.plan;
   }
   const doneToday = item => st().history.some(h => h.date === today() && h.id === item.id && (h.pct === null || h.pct >= Core.PASS));
@@ -100,7 +103,7 @@
     cleanup();
     const { a, u, l } = f;
     main.innerHTML = `<button class="btn ghost" data-back>← Voltar</button>
-      <header class="head"><h1>${esc(Core.TYPES[a.type].label)}</h1><p>${esc(l.id)} · ${esc(u.title)}</p></header><section class="card" id="stage"></section>`;
+      <header class="head"><h1>${esc(Core.TYPES[a.type].label)}</h1><p>${esc(l.id)} · ${esc(pack().skills[a.skill] || a.skill)}</p></header><section class="card" id="stage"></section>`;
     const close = () => go(back);
     main.querySelector('[data-back]').onclick = close;
     screens[a.type](document.getElementById('stage'), u, a, {
@@ -175,6 +178,68 @@
     window.scrollTo(0, 0);
   }
 
+  /* ── Texto novo ── */
+  const TOPICS = ['vulcões', 'o ciclo do carbono', 'as auroras', 'furacões', 'a fotossíntese em algas', 'geleiras', 'o planeta Marte', 'aves migratórias',
+    'a vida no fundo do mar', 'secas e reservatórios', 'satélites meteorológicos', 'o solo', 'o sono e a memória', 'a história dos correios',
+    'bibliotecas públicas', 'jardins nas escolas', 'transporte nas cidades', 'trabalho voluntário', 'cometas e asteroides', 'rios e enchentes'];
+  function newText() {
+    cleanup();
+    const p = pack(), s = st();
+    const texts = s.texts || (s.texts = []);
+    const used = new Set(texts.map(u => u.topic));
+    const fresh = () => { const free = TOPICS.filter(x => !used.has(x)); const list = free.length ? free : TOPICS; return list[Math.random() * list.length | 0]; };
+    main.innerHTML = `<button class="btn ghost" data-back>← Voltar</button>
+      <header class="head"><h1>Texto novo</h1><p>Um exercício inédito, criado com o Claude.</p></header>
+      <section class="card form">
+        <label>Tipo<select id="kind">${Object.entries(Core.TEXT_KINDS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>
+        <label>Nível<select id="level">${p.levels.map(l => `<option value="${esc(l.id)}" ${l.id === s.profile.levelId ? 'selected' : ''}>${esc(l.id)} · ${esc(l.name)}</option>`).join('')}</select></label>
+        <label>Tema (pode trocar)<input id="topic" maxlength="100" value="${esc(fresh())}"></label>
+        <div class="bar-row"><button type="button" class="btn primary" data-copy>1. Copiar pedido</button>
+          <a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">2. Abrir o Claude</a><span class="hint" data-status aria-live="polite"></span></div>
+        <label>3. Resposta do Claude<textarea id="reply" rows="6" placeholder="Cole aqui a resposta inteira"></textarea></label>
+        <button type="button" class="btn primary" data-make>Criar exercício</button>
+        <p class="warn" data-error aria-live="polite"></p>
+        <p class="hint">O texto e o gabarito não passam por conferência. Se algo parecer errado, exclua o exercício.</p>
+      </section>
+      ${texts.length ? `<section class="card"><h2>Textos criados (${texts.length})</h2><ul class="plan">${texts.slice().reverse().map(u => `<li><div><b>${esc(u.title)}</b><small>${esc(u.level)}</small></div>
+        <button class="btn" data-open="${esc(u.id)}">Fazer</button><button class="icon" data-del="${esc(u.id)}" aria-label="Excluir ${esc(u.title)}">✕</button></li>`).join('')}</ul></section>` : ''}`;
+    const $ = x => main.querySelector(x);
+    const open = id => {
+      const unit = texts.find(u => u.id === id);
+      const act = Core.unitActivities(unit, { id: unit.level })[0];
+      openActivity(act.id, 'trilha');
+    };
+    $('[data-back]').onclick = () => go('trilha');
+    $('[data-copy]').onclick = async () => {
+      const prompt = Core.newTextPrompt({ exam: p.exam, lang: p.speechLang, level: $('#level').value, kind: $('#kind').value,
+        topic: $('#topic').value.trim() || fresh(), avoid: texts.slice(-20).map(u => u.title) });
+      try { await navigator.clipboard.writeText(prompt); $('[data-status]').textContent = 'Pedido copiado.'; }
+      catch (e) {
+        $('[data-status]').textContent = 'Copie o texto abaixo com Ctrl+C.';
+        const t = document.createElement('textarea'); t.rows = 8; t.readOnly = true; t.value = prompt;
+        $('[data-status]').parentElement.after(t); t.select();
+      }
+    };
+    $('[data-make]').onclick = () => {
+      const kind = $('#kind').value, r = Core.parseNewText($('#reply').value, kind);
+      if (r.error) { $('[data-error]').textContent = r.error; return; }
+      const unit = Object.assign(Core.textUnit('gen-' + Date.now(), $('#level').value, kind, r.data), { topic: $('#topic').value.trim() });
+      texts.push(unit); s.plan = null; save(); open(unit.id);
+    };
+    main.querySelectorAll('[data-open]').forEach(b => b.onclick = () => open(b.dataset.open));
+    main.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+      if (!confirm('Excluir este texto?')) return;
+      const id = b.dataset.del;
+      s.texts = texts.filter(u => u.id !== id);
+      for (const [key, d] of Object.entries(diffs())) if (d.unitId === id) delete diffs()[key];
+      s.plan = null; save(); newText();
+    });
+    window.scrollTo(0, 0);
+  }
+
+  const skillActs = (level, skill) => level.units.flatMap(u => Core.unitActivities(u, level)).filter(a => a.skill === skill);
+  const lastPicked = {}; // evita repetir o mesmo exercício logo depois de sair dele
+
   /* ── Telas ── */
   const views = {
     hoje() {
@@ -187,8 +252,10 @@
         const ok = it.kind === 'content' ? s.contents.find(c => c.id === it.id)?.done
           : it.kind === 'review' ? !Core.dueCards(s.cards, t).length : it.kind === 'reinforce' ? !Core.dueDiffs(s.diffs, t).length : doneToday(it);
         const tag = it.kind === 'content' ? (it.due < t ? 'Atrasado' : 'Conteúdo') : it.kind === 'review' ? 'Flashcards' : it.kind === 'reinforce' ? 'Dificuldades' : Core.TYPES[it.type].label;
+        // no plano aparece só a habilidade, sem o nome do tema
+        const name = it.kind === 'activity' ? p.skills[it.skill] || it.skill : it.title;
         return `<li class="${ok ? 'done' : ''}"><span class="check">${ok ? '✓' : i + 1}</span>
-          <div><b>${esc(it.title)}</b><small class="${tag === 'Atrasado' ? 'late' : ''}">${esc(tag)} · ${it.min} min</small></div>
+          <div><b>${esc(name)}</b><small class="${tag === 'Atrasado' ? 'late' : ''}">${tag === name ? '' : esc(tag) + ' · '}${it.min} min</small></div>
           <button class="btn ${ok ? 'ghost' : ''}" data-item="${i}">${ok ? 'Refazer' : it.kind === 'content' ? 'Marcar feito' : 'Começar'}</button></li>`;
       };
       main.innerHTML = `<header class="head"><h1>Hoje</h1><p>${esc(p.exam)} · nível ${esc(s.profile.levelId)} · meta ${s.profile.goal}${s.profile.goal120 ? ` · exigido ${esc(s.profile.goal120)} de ${p.legacy?.max}` : ''}</p></header>
@@ -200,8 +267,9 @@
         ${fc && fc.days >= 0 ? `<p class="note ${fc.perDay > goal ? 'warn' : ''}">Restam ${fc.minutesLeft} min de trilha até sua meta. ${fc.perDay > goal ? `Para terminar a tempo seriam necessários cerca de ${fc.perDay} min por dia de estudo.` : 'No ritmo atual você termina antes da prova; use o tempo extra para revisar e fazer simulados.'}</p>` : ''}
         ${overdue ? `<p class="note warn">${overdue} conteúdo(s) atrasado(s). O plano coloca os mais antigos primeiro, sem lotar o dia.</p>` : ''}
         ${isStudyDay ? '' : '<p class="note">Hoje é dia de descanso no seu plano. Se quiser, adiante algo.</p>'}
-        <section class="card"><div class="bar-row spread"><h2>Plano do dia (${pl.minutes} min)</h2><button class="btn ghost" data-regen>Gerar novamente</button></div>
+        <section class="card"><div class="bar-row spread"><h2>Plano do dia (${pl.minutes} min)</h2><div class="bar-row"><button class="btn" data-newtext>✨ Texto novo</button><button class="btn ghost" data-regen>Gerar novamente</button></div></div>
           <ol class="plan">${pl.items.map(itemHTML).join('') || '<li><div>Tudo em dia! Pratique livremente na Trilha.</div></li>'}</ol></section>`;
+      main.querySelector('[data-newtext]').onclick = newText;
       main.querySelector('[data-regen]').onclick = () => { plan(true); views.hoje(); };
       main.querySelectorAll('[data-item]').forEach(b => b.onclick = () => {
         const it = pl.items[+b.dataset.item];
@@ -216,17 +284,26 @@
       const p = pack(), s = st();
       const prog = Core.trailProgress(p, s.done);
       const start = Core.levelIndex(p, s.profile.levelId);
-      main.innerHTML = `<header class="head"><h1>Trilha</h1><p>Níveis alinhados às faixas do ${esc(p.exam)}. Todas as atividades ficam abertas.</p></header>
+      main.innerHTML = `<header class="head"><h1>Trilha</h1><p>Níveis alinhados às faixas do ${esc(p.exam)}. Escolha a habilidade; o app sorteia o exercício.</p></header>
+        <p><button class="btn primary" data-newtext>✨ Texto novo</button></p>
         ${p.levels.map((l, li) => `<details class="card level" ${li === start ? 'open' : ''}>
           <summary><span class="pill">${esc(l.id)}</span><b>${esc(l.name)}</b><small>faixa ${esc(l.band)} · ${prog[li].ok}/${prog[li].total}</small><progress max="100" value="${prog[li].pct}"></progress></summary>
-          ${l.units.map(u => `<h3>${esc(u.title)}</h3><ul class="acts">${Core.unitActivities(u, l).map(a => {
-            const sc = s.done[a.id];
-            return `<li><button data-open="${esc(a.id)}" class="${Core.isDone(s.done, a.id) ? 'done' : sc !== undefined ? 'retry' : ''}">
-              <span>${esc(Core.TYPES[a.type].label)}</span><small>${sc !== undefined ? sc + '%' : a.min + ' min'}</small></button></li>`;
-          }).join('')}</ul>`).join('')}</details>`).join('')}
+          <ul class="acts">${Object.entries(p.skills).map(([skill, name]) => {
+            const list = skillActs(l, skill);
+            if (!list.length) return '';
+            const ok = list.filter(a => Core.isDone(s.done, a.id)).length;
+            return `<li><button data-level="${esc(l.id)}" data-skill="${esc(skill)}" class="${ok === list.length ? 'done' : ''}">
+              <span>${esc(name)}</span><small>${ok}/${list.length}</small></button></li>`;
+          }).join('')}</ul></details>`).join('')}
         <section class="card"><h2>Mini simulado adaptativo</h2><p>Reading + Listening em dois módulos: o segundo fica mais fácil ou mais difícil conforme seu desempenho no primeiro, como no formato atual.</p><button class="btn primary" data-mock>Começar simulado</button></section>`;
-      main.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openActivity(b.dataset.open, 'trilha'));
+      main.querySelectorAll('[data-skill]').forEach(b => b.onclick = () => {
+        const l = p.levels.find(x => x.id === b.dataset.level), key = `${l.id}:${b.dataset.skill}`;
+        const a = Core.pickActivity(skillActs(l, b.dataset.skill), st().done, st().history, lastPicked[key]);
+        lastPicked[key] = a.id;
+        openActivity(a.id, 'trilha');
+      });
       main.querySelector('[data-mock]').onclick = mock;
+      main.querySelector('[data-newtext]').onclick = newText;
     },
 
     cards() {

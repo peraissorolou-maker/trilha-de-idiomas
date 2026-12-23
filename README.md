@@ -10,6 +10,12 @@ Você escreve a frase inteira, sem blocos de palavras (na prova oficial os bloco
 ## Fontes da segunda leva
 `packs/en-toefl-extra.js` traz uma unidade por nível. Textos e questões são originais, com base em fatos de páginas da NASA, do USGS e da NOAA (indicadas em cada unidade). Esses órgãos não revisaram nem endossam o conteúdo. O áudio é a voz sintética do navegador.
 
+## Variedade
+O plano diário mistura temas em vez de seguir as unidades em ordem, e a Trilha mostra só os níveis e as habilidades: ao escolher uma, o app sorteia um exercício ainda não feito. No reforço, leitura, escuta e gramática usam outra questão do mesmo tipo quando existe; os demais itens repetem. O banco é finito: quando tudo foi feito, o plano volta ao que foi visto há mais tempo.
+
+## Texto novo
+O botão **✨ Texto novo** (em Hoje e na Trilha) copia um pedido para o Claude. Cole a resposta de volta e o app cria o exercício (leitura, escuta ou Complete the Words), que entra na Trilha, no plano e no reforço. Texto e gabarito não são conferidos; exclua o que parecer errado.
+
 ## Dificuldades
 Todo erro (vocabulário, gramática, lacunas, leitura, escuta, frases, pontos da escrita, fala e flashcards marcados como "Errei") volta no dia seguinte como **Reforço**, no topo do plano. Ele só sai da lista após 2 acertos em dias diferentes; um novo erro zera a contagem. Habilidades com 2 ou mais itens em aberto ganham prioridade na trilha. A lista fica em **Progresso**.
 

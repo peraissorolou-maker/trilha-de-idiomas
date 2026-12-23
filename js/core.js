@@ -128,8 +128,29 @@
     ? ['Cumpri os três pontos pedidos', 'Usei saudação e despedida adequadas', 'O tom combina com o destinatário', 'Organizei em parágrafos curtos', 'Revisei verbos, artigos e ortografia']
     : ['Deixei minha posição clara na primeira frase', 'Citei um colega e acrescentei uma ideia nova', 'Dei um exemplo ou motivo concreto', 'Usei conectores (however, therefore…)', 'Revisei verbos, artigos e ortografia'];
 
+  const hash = s => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
+
+  /* Outra questão do mesmo tipo, para o reforço não repetir o texto. null se não houver. */
+  function variant(pack, d, today) {
+    const base = resolveDiff(pack, d);
+    if (!base || !['grammar', 'reading', 'listening'].includes(d.kind)) return null;
+    const options = [];
+    if (d.kind === 'grammar') base.unit.grammar.items.forEach((q, i) => i !== d.a && options.push({ unit: base.unit, level: base.level, data: q }));
+    else {
+      const original = d.kind === 'reading' ? base.data.r : base.data.l;
+      const texts = base.level.units.flatMap(unit => (unit[d.kind] || []).filter(x => x !== original).map(x => ({ unit, x })));
+      // prefere o mesmo tipo de texto; se o nível só tem um, usa outro tipo
+      const same = texts.filter(o => o.x.type === original.type);
+      for (const { unit, x } of same.length ? same : texts) {
+        if (d.kind === 'reading') x.questions.forEach(q => options.push({ unit, level: base.level, data: { r: x, q } }));
+        else x.items.forEach(item => options.push({ unit, level: base.level, data: { l: x, x: item } }));
+      }
+    }
+    return options.length ? Object.assign({ label: base.label }, options[hash(today + d.key + d.hits + d.misses) % options.length]) : null;
+  }
+
   /* Monta o plano do dia respeitando o tempo disponível.
-     Ordem: conteúdos atrasados/do dia → reforço das dificuldades → revisão de cards → trilha (habilidades fracas primeiro). */
+     Ordem: conteúdos atrasados/do dia → reforço das dificuldades → revisão de cards → atividades com temas misturados (habilidades fracas primeiro). */
   function buildPlan(pack, st, today) {
     const budget = st.profile.minutes;
     const items = [];
@@ -152,27 +173,33 @@
     if (due) push({ kind: 'review', id: 'review', title: `Revisar ${due} flashcard${due > 1 ? 's' : ''}`, min: Math.max(2, Math.min(15, Math.ceil(due * 0.3))) });
 
     const start = levelIndex(pack, st.profile.levelId);
-    const pending = [];
-    pack.levels.forEach((l, li) => {
-      if (li < start) return;
-      l.units.forEach((u, ui) => unitActivities(u, l).forEach((a, ai) => {
-        if (!isDone(st.done || {}, a.id)) pending.push(Object.assign(a, { order: li * 1000 + ui * 100 + ai, unitOrder: li * 100 + ui }));
-      }));
-    });
+    const all = pack.levels.flatMap((l, li) => li < start ? [] : l.units.flatMap(u => unitActivities(u, l).map(a => Object.assign(a, { li }))));
+    const done = st.done || {};
+    const lastSeen = {};
+    for (const h of st.history || []) lastSeen[h.id] = h.date;
+    // temas vistos nos últimos 2 dias perdem prioridade
+    const recent = new Set((st.history || []).filter(h => h.date >= addDays(today, -2) && h.id.includes(':')).map(h => h.id.split(':')[0]));
     const weak = new Set([...(st.profile.weak || []), ...weakSkills(st.diffs)]);
-    const perSkill = {};
-    while (pending.length && used < budget) {
-      // só olha para as duas primeiras unidades pendentes, para a trilha não se dispersar
-      const units = [...new Set(pending.map(a => a.unitOrder))].sort((a, b) => a - b).slice(0, 2);
-      const pool = pending.filter(a => units.includes(a.unitOrder));
-      const rank = a => (perSkill[a.skill] || 0) * 10000 - (weak.has(a.skill) ? 5000 : 0) + a.order;
-      pool.sort((a, b) => rank(a) - rank(b));
-      const fit = pool.find(a => used + a.min <= budget + 3);
-      if (!fit) break;
-      pending.splice(pending.indexOf(fit), 1);
-      perSkill[fit.skill] = (perSkill[fit.skill] || 0) + 1;
-      push({ kind: 'activity', id: fit.id, title: fit.title, type: fit.type, skill: fit.skill, min: fit.min });
-    }
+    const perSkill = {}, perUnit = {};
+    // Mistura os temas: não segue a ordem das unidades. O sorteio muda a cada dia, mas é estável no dia.
+    const rank = a => (perSkill[a.skill] || 0) * 10000 + (perUnit[a.unitId] || 0) * 8000 + (recent.has(a.unitId) ? 2000 : 0)
+      - (weak.has(a.skill) ? 5000 : 0) - (done[a.id] !== undefined && !isDone(done, a.id) ? 3000 : 0) + hash(today + a.id) % 1000;
+    const fill = pool => {
+      while (pool.length && used < budget) {
+        const level = Math.min(...pool.map(a => a.li));
+        const options = pool.filter(a => a.li === level && used + a.min <= budget + 3);
+        if (!options.length) break;
+        const fit = options.sort((a, b) => rank(a) - rank(b))[0];
+        pool.splice(pool.indexOf(fit), 1);
+        perSkill[fit.skill] = (perSkill[fit.skill] || 0) + 1;
+        perUnit[fit.unitId] = (perUnit[fit.unitId] || 0) + 1;
+        push({ kind: 'activity', id: fit.id, title: fit.title, type: fit.type, skill: fit.skill, min: fit.min });
+      }
+    };
+    const pending = all.filter(a => !isDone(done, a.id));
+    fill(pending);
+    // acabou o que era novo: volta ao que foi visto há mais tempo
+    if (!pending.length) fill(all.filter(a => isDone(done, a.id)).sort((a, b) => (lastSeen[a.id] || '').localeCompare(lastSeen[b.id] || '')).slice(0, 20).map(a => Object.assign(a, { li: start })));
     return { date: today, items, minutes: used };
   }
 
@@ -312,6 +339,84 @@
     return { ok: v[1].toUpperCase() === 'CORRETA', failed: f ? (f[1].match(/\d+/g) || []).map(n => n - 1) : null };
   }
 
+  /* Texto novo: pedido para o Claude e leitura da resposta colada */
+  const TEXT_KINDS = {
+    academic: { label: 'Leitura acadêmica', block: 'reading', type: 'Read an Academic Passage', spec: 'um texto acadêmico de 150 a 220 palavras, com 4 questões (ideia principal, detalhe, vocabulário e inferência)' },
+    daily: { label: 'Leitura do dia a dia', block: 'reading', type: 'Read in Daily Life', spec: 'um aviso, e-mail ou mensagem de 40 a 90 palavras, com 2 questões' },
+    talk: { label: 'Escuta: palestra', block: 'listening', type: 'Listen to an Academic Talk', spec: '2 trechos seguidos de uma mesma palestra, de 50 a 90 palavras cada, com 1 questão por trecho' },
+    conversation: { label: 'Escuta: conversa', block: 'listening', type: 'Listen to a Conversation', spec: '2 trechos de uma conversa entre duas pessoas, com as falas marcadas por "A:" e "B:", com 1 questão por trecho' },
+    words: { label: 'Complete the Words', block: 'words', type: '', spec: 'um parágrafo de 60 a 80 palavras em que exatamente 10 palavras têm a segunda metade entre chaves, como stu{dents}; a primeira frase fica completa' }
+  };
+  const FORMAT_MARK = 'FORMATO EXATO';
+  function newTextPrompt({ exam, lang, level, kind, topic, avoid }) {
+    const k = TEXT_KINDS[kind];
+    const question = '{"p": "pergunta", "o": ["opção 1", "opção 2", "opção 3", "opção 4"], "a": 0, "e": "explicação curta em português"}';
+    const shape = k.block === 'reading' ? `{"title": "...", "source": "...", "text": "...", "questions": [${question}]}`
+      : k.block === 'listening' ? `{"title": "...", "source": "...", "items": [{"audio": "...", "q": ${question}}]}`
+      : '{"title": "...", "source": "...", "text": "..."}';
+    return [`Crie um exercício novo para o exame ${exam}, no idioma do exame (${lang}), nível ${level}, sobre: ${topic}.`,
+      `Escreva ${k.spec}.`,
+      'Use apenas fatos bem estabelecidos, de fontes confiáveis como NASA, USGS, NOAA ou VOA. Nunca use a Wikipedia. O texto deve ser original. Em "source", diga de que instituição vêm os fatos, sem inventar link.',
+      avoid?.length ? `Não repita estes temas: ${avoid.join('; ')}.` : '',
+      'Cada questão tem 4 opções e uma só correta; "a" é a posição da correta, contando a partir de 0.',
+      `Responda somente com o JSON, sem comentários, no ${FORMAT_MARK}:`, shape].filter(Boolean).join('\n');
+  }
+  /* Devolve { data } com o exercício conferido ou { error } */
+  function parseNewText(reply, kind) {
+    const k = TEXT_KINDS[kind], s = String(reply);
+    if (s.includes(FORMAT_MARK)) return { error: 'Esse é o pedido. Cole no Claude e traga a resposta dele.' };
+    let j;
+    try { j = JSON.parse(s.slice(s.indexOf('{'), s.lastIndexOf('}') + 1)); }
+    catch (e) { return { error: 'Não consegui ler a resposta. Copie o JSON inteiro, da primeira chave à última.' }; }
+    const str = (v, max) => typeof v === 'string' && v.trim() && v.length <= max ? v.trim() : null;
+    const quest = q => {
+      if (!q || !str(q.p, 400) || !Array.isArray(q.o) || q.o.length < 2 || q.o.length > 6) return null;
+      const o = q.o.map(x => str(String(x), 300));
+      if (o.includes(null) || new Set(o).size !== o.length || !Number.isInteger(q.a) || q.a < 0 || q.a >= o.length) return null;
+      return { p: str(q.p, 400), o, a: q.a, e: str(q.e, 600) || '' };
+    };
+    const bad = { error: 'A resposta veio incompleta ou fora do formato. Peça ao Claude: "refaça no formato exato".' };
+    const title = str(j.title, 120);
+    if (!title) return bad;
+    const data = { title, source: str(j.source, 300) || 'não informada', type: k.type };
+    if (k.block === 'listening') {
+      if (!Array.isArray(j.items) || !j.items.length || j.items.length > 8) return bad;
+      data.items = j.items.map(x => ({ audio: str(x?.audio, 2000), q: quest(x?.q) }));
+      return data.items.every(x => x.audio && x.q) ? { data } : bad;
+    }
+    data.text = str(j.text, 4000);
+    if (!data.text) return bad;
+    if (k.block === 'words') {
+      const gaps = data.text.match(/\{[^{}]+\}/g) || [];
+      return gaps.length >= 5 && !/[{}]/.test(data.text.replace(/\{[^{}]+\}/g, '')) ? { data } : bad;
+    }
+    if (!Array.isArray(j.questions) || !j.questions.length || j.questions.length > 8) return bad;
+    data.questions = j.questions.map(quest);
+    return data.questions.every(Boolean) ? { data } : bad;
+  }
+  function textUnit(id, level, kind, data) {
+    const unit = { id, level, title: data.title, source: data.source, generated: true };
+    const block = TEXT_KINDS[kind].block;
+    if (block === 'words') unit.completeWords = { title: data.title, text: data.text };
+    else unit[block] = [data];
+    return unit;
+  }
+  /* Junta ao pacote os textos criados pelo aluno */
+  const withTexts = (pack, texts) => !texts?.length ? pack
+    : Object.assign({}, pack, { levels: pack.levels.map(l => Object.assign({}, l, { units: [...l.units, ...texts.filter(u => u.level === l.id)] })) });
+
+  /* Escolhe a próxima atividade de uma habilidade: inédita, depois a refazer, depois a vista há mais tempo */
+  function pickActivity(acts, done, history, last, random = Math.random) {
+    const others = acts.length > 1 ? acts.filter(a => a.id !== last) : acts;
+    const fresh = others.filter(a => done[a.id] === undefined);
+    const retry = others.filter(a => done[a.id] !== undefined && !isDone(done, a.id));
+    const pool = fresh.length ? fresh : retry;
+    if (pool.length) return pool[random() * pool.length | 0];
+    const seen = {};
+    for (const h of history) seen[h.id] = h.date;
+    return others.slice().sort((a, b) => (seen[a.id] || '').localeCompare(seen[b.id] || ''))[0] || null;
+  }
+
   /* Arquivo de calendário: lembrete confiável mesmo com o app fechado */
   function icsReminder(time, weekdays, title, today) {
     const names = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
@@ -343,7 +448,7 @@
     return null;
   }
 
-  const api = { day, parse, addDays, diffDays, schedule, dueCards, TYPES, PASS, isDone, unitActivities, allActivities, levelIndex, buildPlan, streak, skillStats, trailProgress, forecast, placementLevel, bandFor, gradeSentence, sentencePrompt, writingPrompt, readVerdict, record, openDiffs, dueDiffs, weakSkills, resolveDiff, writingChecks, HITS_TO_CLEAR, SESSION_MAX, matchWords, words, icsReminder, validatePack };
+  const api = { day, parse, addDays, diffDays, schedule, dueCards, TYPES, PASS, isDone, unitActivities, allActivities, levelIndex, buildPlan, streak, skillStats, trailProgress, forecast, placementLevel, bandFor, gradeSentence, sentencePrompt, writingPrompt, readVerdict, pickActivity, TEXT_KINDS, newTextPrompt, parseNewText, textUnit, withTexts, variant, record, openDiffs, dueDiffs, weakSkills, resolveDiff, writingChecks, HITS_TO_CLEAR, SESSION_MAX, matchWords, words, icsReminder, validatePack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);

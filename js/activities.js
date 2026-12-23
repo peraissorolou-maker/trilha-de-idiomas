@@ -22,7 +22,7 @@
   }
   const stopAudio = () => canSpeak && speechSynthesis.cancel();
 
-  const credit = unit => unit.source ? `<p class="hint">Texto original de treino, com fatos de: ${esc(unit.source)}</p>` : '';
+  const credit = unit => !unit.source ? '' : `<p class="hint">${unit.generated ? 'Texto gerado pelo Claude, sem conferência. Fonte indicada' : 'Texto original de treino, com fatos de'}: ${esc(unit.source)}</p>`;
   const MAX_TRIES = 3;
   const SPEAK_OK = 75; // abaixo disso a frase vira dificuldade
   const triesText = left => left === 0 ? 'Sem tentativas restantes' : left === 1 ? '1 tentativa restante' : `${left} tentativas restantes`;
