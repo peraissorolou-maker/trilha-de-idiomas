@@ -74,3 +74,4 @@ table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}td,th{b
 
 .w-add{color:var(--ok);font-weight:700;text-decoration:none}del.w-bad{text-decoration:line-through}
 .fixline .w-ok{color:var(--ink)}.fixline ins{background:var(--ok-soft);border-radius:4px;padding:0 4px}
+.answer{max-width:420px;margin:0 auto}.answer input{text-align:center}

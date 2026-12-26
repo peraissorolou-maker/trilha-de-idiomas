@@ -331,14 +331,38 @@
           return;
         }
         box.innerHTML = `<small>${queue.length} restantes</small><p class="big">${esc(c.term)}</p>
-          <div class="bar-row center"><button class="btn ghost" data-say>🔊 Ouvir</button><button class="btn primary" data-flip>Mostrar resposta</button></div>
-          <div class="back" hidden><p><b>${esc(c.meaning)}</b></p><p><em>${esc(c.example)}</em></p><div class="bar-row center">
+          <div class="bar-row center"><button class="btn ghost" data-say>🔊 Ouvir</button></div>
+          <form class="answer"><input name="answer" maxlength="200" autocomplete="off" aria-label="Sua resposta" placeholder="Escreva o significado e aperte Enter">
+            <div class="bar-row center"><button class="btn primary">Corrigir</button><button type="button" class="btn ghost" data-skip>Não sei</button></div></form>
+          <div class="back" hidden><p data-feedback aria-live="polite"></p><p><b>${esc(c.meaning)}</b></p><p><em>${esc(c.example)}</em></p>
+          <div class="bar-row center" data-own hidden><button type="button" class="btn ghost" data-valid>Minha resposta também vale</button></div>
+          <p class="hint">Quando você quer rever este card?</p><div class="bar-row center">
           ${['Errei', 'Difícil', 'Bom', 'Fácil'].map((g, i) => {
             const d = Core.schedule(c, i, t).interval;
             return `<button class="btn g${i}" data-grade="${i}">${g}<small>${d ? d + ' d' : 'agora'}</small></button>`;
           }).join('')}</div></div>`;
         box.querySelector('[data-say]').onclick = () => speak(c.term, pack().speechLang);
-        box.querySelector('[data-flip]').onclick = e => { e.target.hidden = true; box.querySelector('.back').hidden = false; };
+        const form = box.querySelector('.answer'), input = form.elements.answer;
+        const suggest = g => box.querySelectorAll('[data-grade]').forEach(b => b.classList.toggle('sel', +b.dataset.grade === g));
+        const reveal = typed => {
+          const r = typed ? Core.checkAnswer(c.meaning, typed) : { ok: false };
+          const out = box.querySelector('[data-feedback]');
+          out.className = r.ok ? 'okmsg' : 'warn';
+          out.textContent = r.ok ? (r.typo ? 'Certo, mas confira a grafia.' : 'Correto!') : typed ? `Sua resposta: "${typed}". O esperado era:` : 'A resposta é:';
+          input.readOnly = true; form.querySelector('.bar-row').hidden = true;
+          box.querySelector('.back').hidden = false;
+          box.querySelector('[data-own]').hidden = r.ok || !typed;
+          suggest(r.ok ? 2 : 0);
+        };
+        form.onsubmit = e => {
+          e.preventDefault();
+          if (input.readOnly) return;
+          if (!input.value.trim()) { input.focus(); return toast('Escreva a resposta ou toque em "Não sei".'); }
+          reveal(input.value.trim());
+        };
+        box.querySelector('[data-skip]').onclick = () => reveal('');
+        box.querySelector('[data-valid]').onclick = e => { e.target.parentElement.hidden = true; box.querySelector('[data-feedback]').textContent = 'Marcada como certa.'; box.querySelector('[data-feedback]').className = 'okmsg'; suggest(2); };
+        input.focus({ preventScroll: true });
         box.querySelectorAll('[data-grade]').forEach(b => b.onclick = () => {
           const g = +b.dataset.grade;
           const next = Core.schedule(c, g, t);

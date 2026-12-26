@@ -425,6 +425,18 @@
     return others.slice().sort((a, b) => (seen[a.id] || '').localeCompare(seen[b.id] || ''))[0] || null;
   }
 
+  /* Resposta digitada no flashcard. O significado pode ter várias opções: "horário, cronograma".
+     Ignora acentos, maiúsculas, artigos e o que está entre parênteses; tolera 1 letra errada. */
+  const plain = s => words(String(s).replace(/\([^)]*\)/g, ' ').normalize('NFD').replace(/[\u0300-\u036f]/g, ''))
+    .filter((w, i, all) => !(all.length > 1 && i === 0 && /^(o|a|os|as|um|uma|to)$/.test(w))).join(' ');
+  function checkAnswer(meaning, typed) {
+    const options = String(meaning).split(/[,;\/]/).map(plain).filter(Boolean);
+    const given = String(typed).split(/[,;\/]/).map(plain).filter(Boolean);
+    if (given.some(g => options.includes(g))) return { ok: true, typo: false };
+    const near = given.some(g => options.some(o => o.length >= 5 && distance([...g], [...o])[g.length][o.length] === 1));
+    return { ok: near, typo: near };
+  }
+
   /* Arquivo de calendário: lembrete confiável mesmo com o app fechado */
   function icsReminder(time, weekdays, title, today) {
     const names = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
@@ -456,7 +468,7 @@
     return null;
   }
 
-  const api = { day, parse, addDays, diffDays, schedule, dueCards, TYPES, PASS, isDone, unitActivities, allActivities, levelIndex, buildPlan, streak, skillStats, trailProgress, forecast, placementLevel, bandFor, gradeSentence, sentencePrompt, writingPrompt, speakingPrompt, readVerdict, pickActivity, TEXT_KINDS, newTextPrompt, parseNewText, textUnit, withTexts, variant, record, openDiffs, dueDiffs, weakSkills, resolveDiff, writingChecks, HITS_TO_CLEAR, SESSION_MAX, matchWords, words, icsReminder, validatePack };
+  const api = { day, parse, addDays, diffDays, schedule, dueCards, TYPES, PASS, isDone, unitActivities, allActivities, levelIndex, buildPlan, streak, skillStats, trailProgress, forecast, placementLevel, bandFor, gradeSentence, checkAnswer, sentencePrompt, writingPrompt, speakingPrompt, readVerdict, pickActivity, TEXT_KINDS, newTextPrompt, parseNewText, textUnit, withTexts, variant, record, openDiffs, dueDiffs, weakSkills, resolveDiff, writingChecks, HITS_TO_CLEAR, SESSION_MAX, matchWords, words, icsReminder, validatePack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);
